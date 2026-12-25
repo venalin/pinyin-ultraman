@@ -54,16 +54,65 @@
     });
   }
 
+  // ---------- 下载 ----------
+  // 网上打开时，音频先下载成内存里的文件再播放：同一个文件只下载一次；正要播放的插队先下，
+  // 预先下载按播放顺序排队、最多同时 2 个，不和正在播放的抢网速。
+  // 双击本地文件打开时浏览器不允许 fetch，也不需要下载，直接播放原文件。
+  const LOCAL = root.location.protocol === 'file:';
+  const loaded = new Map();   // 文件 -> Promise<可播放地址>
+  const queue = [];
+  let active = 0;
+  function startLoad(f) {
+    active++;
+    const p = fetch(f)
+      .then(r => { if (!r.ok) throw new Error(r.status); return r.blob(); })
+      .then(blob => URL.createObjectURL(blob))
+      .catch(() => { loaded.delete(f); return f; }) // 下载失败时让播放器自己按原地址再请求一次
+      .finally(() => { active--; pump(); });
+    loaded.set(f, p);
+    return p;
+  }
+  function pump() {
+    while (active < 2 && queue.length) {
+      const f = queue.shift();
+      if (!loaded.has(f)) startLoad(f);
+    }
+  }
+  function load(f) {
+    if (LOCAL) return Promise.resolve(f);
+    if (loaded.has(f)) return loaded.get(f);
+    const i = queue.indexOf(f); if (i >= 0) queue.splice(i, 1);
+    return startLoad(f);
+  }
+  function fileOf(part) {
+    return part.clip ? FILES[part.clip] : FILES[V.ttsKey(part.role, part.text)];
+  }
+  // 把这些行用到的音频排进预先下载队列；urgent 为真时排到队首
+  function enqueue(lines, urgent) {
+    if (LOCAL) return;
+    const srcs = [];
+    lines.forEach(line => expand(line).forEach(p => {
+      const f = fileOf(p);
+      if (f && !loaded.has(f) && !srcs.includes(f)) srcs.push(f);
+    }));
+    srcs.forEach(f => { const i = queue.indexOf(f); if (i >= 0) queue.splice(i, 1); });
+    if (urgent) queue.unshift(...srcs); else queue.push(...srcs);
+    pump();
+  }
+
   // 一段：{ clip, rate } 或 { text, role }
-  function playPart(part) {
+  async function playPart(part, gen) {
+    const f = fileOf(part);
+    if (f) {
+      const src = await load(f);
+      if (gen !== generation) return;
+      return playFile(src, part.rate);
+    }
     if (part.clip) {
-      const f = FILES[part.clip];
-      if (f) return playFile(f, part.rate);
       const c = V.CLIPS[part.clip];
       return speakFallback(c ? c.char : '', 'clip', part.rate);
     }
-    const f = FILES[V.ttsKey(part.role, part.text)];
-    return f ? playFile(f) : speakFallback(part.text, part.role);
+    return speakFallback(part.text, part.role);
   }
 
   // 把一行展开成若干段。行的写法：
@@ -82,13 +131,14 @@
   function say(lines, gap) {
     const gen = generation;
     const list = Array.isArray(lines[0]) ? lines : [lines];
+    enqueue(list, true);
     chain = chain.then(async () => {
       for (const line of list) {
         if (gen !== generation) return;
         speakingKey = line.join('|');
         for (const part of expand(line)) {
           if (gen !== generation) return;
-          await playPart(part);
+          await playPart(part, gen);
           if (part.clip) await wait(60);
         }
         speakingKey = null;
@@ -113,24 +163,7 @@
   }
   function busy() { return !!speakingKey; }
 
-  // 预先下载音频进浏览器缓存，之后播放直接读缓存。双击本地文件打开时浏览器不允许 fetch，本来也不用下载，跳过即可。
-  const preloaded = new Set();
-  function preload(lines) {
-    if (root.location.protocol === 'file:') return;
-    const srcs = [];
-    lines.forEach(line => expand(line).forEach(p => {
-      const f = p.clip ? FILES[p.clip] : FILES[V.ttsKey(p.role, p.text)];
-      if (f && !preloaded.has(f)) { preloaded.add(f); srcs.push(f); }
-    }));
-    let i = 0;
-    const worker = async () => {
-      while (i < srcs.length) {
-        const f = srcs[i++];
-        try { await fetch(f); } catch (e) { preloaded.delete(f); }
-      }
-    };
-    for (let k = 0; k < 4; k++) worker();
-  }
+  function preload(lines) { enqueue(lines, false); }
   const wait = ms => new Promise(r => setTimeout(r, ms));
 
   // 首次点击时调用：让同一个播放器在用户点击里先播一次（iPhone 之后才允许自动播放），并启动音效

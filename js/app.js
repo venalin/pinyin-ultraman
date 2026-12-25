@@ -126,6 +126,21 @@
     document.getElementById('back').onclick = showHome;
     document.getElementById('fight').onclick = () => startBattle([id], 'level');
     A.say([[m.story, 'narrator']]);
+    A.preload(levelLines(l));
+  }
+  // 一关可能播放的声音，在关卡页讲故事时就开始下载
+  function levelLines(l) {
+    const u = C.ULTRAMEN[l.ultra];
+    const lines = [[u.intro, 'ultra'], [C.MONSTERS[l.monster].story, 'narrator']];
+    if (l.rule) lines.push([l.rule, 'narrator']);
+    lines.push(...[...C.LINES.askListen, C.LINES.askCharLine, ...C.LINES.askRead].map(t => [t, 'monster']));
+    l.items.forEach(it => it.v.forEach(([py]) => {
+      lines.push(['syl:' + py, 'clip']);
+      E.spellKeys({ item: it.id, py, level: l.id }).forEach(k => lines.push([k, 'clip']));
+    }));
+    [...u.normal, ...u.strong, u.finisher].forEach(m => lines.push([m + '！', 'ultra']));
+    lines.push(...[...C.LINES.monsterHit, ...C.LINES.monsterAttack].map(t => [t, 'monster']));
+    return lines;
   }
 
   // ---------- 战斗 ----------
