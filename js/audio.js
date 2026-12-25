@@ -104,7 +104,8 @@
   async function playPart(part, gen) {
     const f = fileOf(part);
     if (f) {
-      const src = await load(f);
+      // 网太慢时最多等 5 秒，之后交给播放器按原地址边下边播（播放器自己也有超时），声音队列不会停住
+      const src = await Promise.race([load(f), wait(5000).then(() => f)]);
       if (gen !== generation) return;
       return playFile(src, part.rate);
     }
@@ -130,7 +131,8 @@
 
   function say(lines, gap) {
     const gen = generation;
-    const list = Array.isArray(lines[0]) ? lines : [lines];
+    const list = (Array.isArray(lines[0]) ? lines : [lines]).filter(l => l && l[0]);
+    if (!list.length) return chain;
     enqueue(list, true);
     chain = chain.then(async () => {
       for (const line of list) {
@@ -138,14 +140,15 @@
         speakingKey = line.join('|');
         for (const part of expand(line)) {
           if (gen !== generation) return;
-          await playPart(part, gen);
+          // 一段出错只跳过这一段；队列一旦报错，之后的声音和游戏流程会全部停住
+          try { await playPart(part, gen); } catch (e) { console.error('播放失败', part, e); }
           if (part.clip) await wait(60);
         }
         speakingKey = null;
         if (gen !== generation) return;
         await wait(gap == null ? 160 : gap);
       }
-    });
+    }).catch(e => { console.error('声音队列出错', e); });
     return chain;
   }
   // 点击重听：同一句正在播放时不重复排队
@@ -221,38 +224,58 @@
   // ---------- 跟读识别 ----------
   const Rec = root.SpeechRecognition || root.webkitSpeechRecognition;
   function canRecognize() { return !!Rec; }
+  // 结果 { texts, error }。error：no-speech 没听到声音；timeout / network / not-allowed / no-result 等表示识别服务用不了
+  // （Chrome 的识别走谷歌服务器，国内网络连不上时会一直等到超时）；cancelled 是家长跳过了这题。
+  let stopListen = null;
   function recognize(timeoutMs) {
     return new Promise(resolve => {
-      if (!Rec) return resolve({ ok: false, texts: [] });
+      if (!Rec) return resolve({ texts: [], error: 'unsupported' });
       let r;
-      try { r = new Rec(); } catch (e) { return resolve({ ok: false, texts: [] }); }
+      try { r = new Rec(); } catch (e) { return resolve({ texts: [], error: 'unsupported' }); }
       r.lang = 'zh-CN'; r.interimResults = false; r.maxAlternatives = 5; r.continuous = false;
       const texts = [];
       let done = false;
-      const finish = ok => { if (done) return; done = true; clearTimeout(timer); try { r.abort(); } catch (e) { /* 已结束 */ } resolve({ ok, texts }); };
-      const timer = setTimeout(() => finish(true), timeoutMs || 6000);
-      r.onresult = e => { for (const res of e.results) for (const alt of res) texts.push(alt.transcript); finish(true); };
-      r.onerror = e => finish(e.error === 'no-speech');
-      r.onend = () => finish(true);
-      try { r.start(); } catch (e) { finish(false); }
+      const finish = error => {
+        if (done) return; done = true; clearTimeout(timer); stopListen = null;
+        try { r.abort(); } catch (e) { /* 已结束 */ }
+        resolve({ texts, error: texts.length ? null : error });
+      };
+      const timer = setTimeout(() => finish('timeout'), timeoutMs || 6000);
+      stopListen = () => finish('cancelled');
+      r.onresult = e => { for (const res of e.results) for (const alt of res) texts.push(alt.transcript); finish(null); };
+      r.onerror = e => finish(e.error || 'error');
+      r.onend = () => finish('no-result');
+      try { r.start(); } catch (e) { finish('error'); }
     });
   }
+  function cancelListen() { if (stopListen) stopListen(); }
 
   // ---------- 录音回放（识别不可用时） ----------
   let lastRecording = null;
   async function recordClip(ms) {
     if (!navigator.mediaDevices || !root.MediaRecorder) return false;
-    let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) { return false; }
+    let stream, cancelled = false;
+    stopListen = () => { cancelled = true; };
+    // 麦克风权限弹窗没人点时，8 秒后放弃录音，不让孩子干等；之后才拿到的麦克风立刻关掉
+    const ask = navigator.mediaDevices.getUserMedia({ audio: true });
+    try { stream = await Promise.race([ask, wait(8000).then(() => null)]); } catch (e) { stopListen = null; return false; }
+    if (!stream || cancelled) {
+      if (stream) stream.getTracks().forEach(t => t.stop());
+      else ask.then(st => st.getTracks().forEach(t => t.stop()), () => {});
+      stopListen = null; return false;
+    }
     return new Promise(resolve => {
       const chunks = [];
       const mr = new MediaRecorder(stream);
       mr.ondataavailable = e => chunks.push(e.data);
       mr.onstop = () => {
         stream.getTracks().forEach(t => t.stop());
+        stopListen = null;
+        if (cancelled) return resolve(false);
         lastRecording = URL.createObjectURL(new Blob(chunks, { type: mr.mimeType }));
         resolve(true);
       };
+      stopListen = () => { cancelled = true; if (mr.state !== 'inactive') mr.stop(); };
       mr.start();
       setTimeout(() => mr.state !== 'inactive' && mr.stop(), ms || 2500);
     });
@@ -263,5 +286,5 @@
   }
   function canRecord() { return !!(navigator.mediaDevices && root.MediaRecorder); }
 
-  root.PY_AUDIO = { say, replay, stopAll, busy, preload, unlock, setOnStuck, wait, play, setSfx, canRecognize, recognize, recordClip, playRecording, canRecord };
+  root.PY_AUDIO = { say, replay, stopAll, busy, preload, unlock, setOnStuck, wait, play, setSfx, canRecognize, recognize, cancelListen, recordClip, playRecording, canRecord };
 })(window);

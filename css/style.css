@@ -142,6 +142,18 @@ button { font: inherit; color: inherit; border: none; background: none; cursor: 
 .opt.hint { background: #fff3c4; box-shadow: 0 0 0 4px var(--gold), 0 6px 0 #c7a42f; animation: pulse 1.2s infinite; }
 .opt.dim { opacity: .45; }
 .skip-btn { position: fixed; right: 14px; bottom: calc(var(--safe-bottom) + 14px); padding: 12px 18px; border-radius: 16px; background: rgba(255,255,255,.2); font-weight: 800; }
+.top-mid { display: flex; align-items: center; gap: 8px; }
+.skip-q { padding: 6px 10px; border-radius: 12px; font-size: 14px; font-weight: 800; background: rgba(255,255,255,.14); }
+.listen-tip { min-height: 24px; text-align: center; font-size: 18px; font-weight: 800; color: #b6ffcf; margin-top: 6px; }
+.gate p { margin: 0 0 4px; }
+.gate .sub-light { font-size: 14px; color: #aab4c8; font-weight: 600; margin-bottom: 10px; }
+.gate-q { font-size: 36px; font-weight: 900; margin: 6px 0 16px; letter-spacing: 1px; }
+.gate-a { display: inline-block; min-width: 2.2em; padding: 0 6px; border-bottom: 3px solid var(--gold); color: var(--gold); }
+.gate-ok { min-height: 56px; font-size: 22px; margin-top: 12px; }
+.pin-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.pin-keys button { height: 56px; border-radius: 14px; background: rgba(255,255,255,.14); font-size: 24px; font-weight: 800; }
+.pin-keys button[data-n=x] { font-size: 16px; }
+.gate.shake { animation: hurt .4s ease; }
 
 /* 结算 */
 .result { align-items: center; text-align: center; justify-content: center; }

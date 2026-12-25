@@ -7,7 +7,7 @@
   // ---------- 存档 ----------
   function defaultSave() {
     return {
-      v: 1, mastery: {}, kp: {}, confuse: {}, team: [], dex: {}, stars: 0, seen: { opening: false, levels: {}, chapters: {} },
+      v: 1, mastery: {}, kp: {}, confuse: {}, team: [], dex: {}, stars: 0, unlocked: [], seen: { opening: false, levels: {}, chapters: {} },
       settings: { count: 20, sfx: true, showText: false, rest: true, freeLevels: [1] }
     };
   }
@@ -33,6 +33,8 @@
 
   const sessionStart = Date.now();
   let restShown = false;
+  let recognizeBroken = false; // 语音识别连不上服务时，这次打开期间都改用录音回放
+  const SKIP_AFTER_MS = 20000;  // 一题做了这么久还没过，出现「跳过这题」
 
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const pick = arr => arr[Math.floor(Math.random() * arr.length)];
@@ -70,7 +72,7 @@
     }).join('');
     $app.innerHTML = `<div class="screen home">
       <header class="topbar"><div class="stars">⭐ ${save.stars}</div><div class="kingdom">拼音王国</div>
-        <button class="icon-btn" id="parent" aria-label="家长中心（长按 3 秒）">👪</button></header>
+        <button class="icon-btn" id="parent" aria-label="家长中心">👪</button></header>
       <div class="map">${html}</div>
       <nav class="bottom-nav">
         <button class="nav-btn" data-go="team">🦸<span>光之队伍</span></button>
@@ -85,7 +87,7 @@
     $app.querySelector('[data-go=team]').onclick = showTeam;
     $app.querySelector('[data-go=dex]').onclick = showDex;
     $app.querySelector('[data-go=free]').onclick = () => startBattle(save.settings.freeLevels.length ? save.settings.freeLevels : [1], 'free');
-    longPress(document.getElementById('parent'), 3000, showParent, () => A.say([[C.LINES.parentHint, 'narrator']]));
+    document.getElementById('parent').onclick = () => parentGate('进入家长中心', showParent);
   }
   function levelButton(l) {
     const unlocked = E.levelUnlocked(save, l.id);
@@ -98,15 +100,6 @@
       <div class="lv-prog">${done ? '✅' : `${p.done}/${p.total}`}</div></button>`;
   }
 
-  function longPress(el, ms, onDone, onShort) {
-    let t = null, fired = false;
-    const start = e => { e.preventDefault(); fired = false; el.classList.add('pressing'); t = setTimeout(() => { fired = true; el.classList.remove('pressing'); onDone(); }, ms); };
-    const end = () => { if (t) clearTimeout(t); el.classList.remove('pressing'); if (!fired && onShort) onShort(); t = null; };
-    el.addEventListener('pointerdown', start);
-    el.addEventListener('pointerup', end);
-    el.addEventListener('pointerleave', () => { if (t) { clearTimeout(t); el.classList.remove('pressing'); t = null; } });
-    el.addEventListener('contextmenu', e => e.preventDefault());
-  }
 
   // ---------- 关卡页：本关的拼音小人 ----------
   function showLevel(id) {
@@ -140,6 +133,7 @@
     }));
     [...u.normal, ...u.strong, u.finisher].forEach(m => lines.push([m + '！', 'ultra']));
     lines.push(...[...C.LINES.monsterHit, ...C.LINES.monsterAttack].map(t => [t, 'monster']));
+    lines.push([C.LINES.tapHint, 'narrator']);
     return lines;
   }
 
@@ -188,7 +182,7 @@
     const heroName = b.upgraded && b.u.strongName ? b.u.strongName : b.u.name;
     $app.innerHTML = `<div class="screen battle ${b.upgraded ? 'upgraded' : ''}">
       <header class="topbar"><button class="icon-btn" id="quit">⬅</button>
-        <div class="qcount">${Math.min(b.i + 1, b.count)} / ${b.count}</div>
+        <div class="top-mid"><div class="qcount">${Math.min(b.i + 1, b.count)} / ${b.count}</div><button class="skip-q hidden" id="skipQ">跳过 🔒</button></div>
         <div class="energy-wrap"><span class="bolt" aria-hidden="true">⚡</span><div class="energy">${[0, 1, 2].map(k => `<i class="${k < b.energy ? 'on' : ''}"></i>`).join('')}</div></div></header>
       <div class="arena">
         <div class="side hero-side"><div class="tag"><div class="name">${esc(heroName)} <small>${esc(form)}</small></div>${hpBar(b.uHP, 'hero')}</div>
@@ -205,6 +199,7 @@
     </div>`;
     document.getElementById('quit').onclick = () => { b.alive = false; A.stopAll(); showHome(); };
     document.getElementById('skip').onclick = () => { A.stopAll(); };
+    document.getElementById('skipQ').onclick = () => askSkip(b);
   }
   function setSkip(on) { const s = document.getElementById('skip'); if (s) s.classList.toggle('hidden', !on); }
   function refreshBars() {
@@ -264,7 +259,7 @@
     }
     const opts = q.options ? `<div class="options n${q.options.length}">${q.options.map((o, k) =>
       `<button class="opt" data-k="${k}">${esc(o.py)}</button>`).join('')}</div>` : '';
-    el.innerHTML = textLine + `<div class="qmain">${main}</div>` + opts;
+    el.innerHTML = textLine + `<div class="qmain">${main}</div>` + (q.type === 'read' ? '<div class="listen-tip" id="listenTip"></div>' : '') + opts;
     const replay = document.getElementById('replay');
     if (replay) replay.onclick = () => { if (b.locked && b.state !== 'answer') return; A.play('tap'); A.replay('syl:' + t.py, 'clip'); };
     el.querySelectorAll('.opt').forEach(btn => btn.onclick = () => onOption(Number(btn.dataset.k)));
@@ -281,12 +276,75 @@
     if (!alive(b)) return;
     await maybeRest(b);
     if (!alive(b)) return;
-    b.state = 'prompt'; b.locked = true; b.readTries = 0; b.wrongOnce = false;
+    b.state = 'prompt'; b.locked = true; b.readTries = 0; b.wrongOnce = false; b.listening = false;
+    const token = b.qToken = (b.qToken || 0) + 1;
+    showSkipQ(false);
     refreshBars();
     renderQuestion();
     await A.say(promptLines(b.qs[b.i]));
-    if (!alive(b)) return;
+    if (!alive(b) || b.qToken !== token) return;
     b.state = 'answer'; b.locked = false;
+    setTimeout(() => { if (alive(b) && b.qToken === token) showSkipQ(true); }, SKIP_AFTER_MS);
+  }
+
+  // ---------- 家长验证：做一道数学题 ----------
+  // 两位数加一位数要进位、或者一位数乘法，家长几秒就能算出来，学龄前的孩子还不会
+  function mathQuestion() {
+    const r = n => Math.floor(Math.random() * n);
+    if (Math.random() < 0.5) {
+      const a = 3 + r(7), b = 3 + r(7);
+      return { text: `${a} × ${b}`, answer: a * b };
+    }
+    const a = 12 + r(70), b = 9 - r(5);
+    const a2 = a % 10 + b >= 10 ? a : a - a % 10 + 9; // 保证个位要进位
+    return { text: `${a2} + ${b}`, answer: a2 + b };
+  }
+  function parentGate(title, onPass) {
+    if (document.querySelector('.gate')) return;
+    const q = mathQuestion();
+    const ov = document.createElement('div');
+    ov.className = 'overlay';
+    ov.innerHTML = `<div class="sheet gate">
+      <p>${esc(title)}</p><p class="sub-light">请家长回答</p>
+      <div class="gate-q">${q.text} = <span class="gate-a" id="gateA">?</span></div>
+      <div class="pin-keys">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-n="${n}">${n}</button>`).join('')}
+        <button data-n="x">取消</button><button data-n="0">0</button><button data-n="del" aria-label="删除">⌫</button></div>
+      <button class="big-btn gate-ok" id="gateOk">确定</button></div>`;
+    document.body.appendChild(ov);
+    let typed = '';
+    const shown = ov.querySelector('#gateA');
+    const draw = () => { shown.textContent = typed || '?'; };
+    ov.querySelectorAll('.pin-keys button').forEach(btn => btn.onclick = () => {
+      const n = btn.dataset.n;
+      if (n === 'x') return ov.remove();
+      if (n === 'del') typed = typed.slice(0, -1);
+      else if (typed.length < 3) typed += n;
+      draw();
+    });
+    ov.querySelector('#gateOk').onclick = () => {
+      if (Number(typed) === q.answer && typed !== '') { ov.remove(); return onPass(); }
+      const pad = ov.querySelector('.gate');
+      pad.classList.remove('shake'); void pad.offsetWidth; pad.classList.add('shake');
+      typed = ''; draw();
+    };
+  }
+
+  // ---------- 跳过这题 ----------
+  function showSkipQ(on) { const s = document.getElementById('skipQ'); if (s) s.classList.toggle('hidden', !on); }
+  // 孩子正在作答、或者卡在听读音/录音时才能跳过；答对答错后的动画播放中不打断
+  const canSkip = b => alive(b) && b.state === 'answer' && (!b.locked || b.listening);
+  function askSkip(b) {
+    if (!canSkip(b)) return;
+    parentGate('跳过这题', () => skipQuestion(b));
+  }
+  function skipQuestion(b) {
+    if (!canSkip(b)) return;
+    b.qToken++;           // 让还在等识别、录音的流程作废
+    b.state = 'skipped'; b.locked = true; b.listening = false;
+    A.cancelListen();
+    A.stopAll();
+    showSkipQ(false);
+    next(b);
   }
 
   async function maybeRest(b) {
@@ -310,6 +368,7 @@
     if (b.wrongOnce) {
       if (!correct) { A.replay('syl:' + q.target.py, 'clipSlow'); return; }
       b.locked = true;
+      A.stopAll();
       btns[k].classList.add('right');
       await A.say([['syl:' + q.target.py, 'clip']]);
       return next(b);
@@ -331,7 +390,12 @@
       await monsterAttack(b);
       if (!alive(b)) return;
       if (b.uHP <= 0) return finish(b, false);
+      // 答错后要孩子点一下亮着的正确答案才进下一题；说出来，不然孩子不知道该做什么，像卡住了一样
       b.locked = false;
+      const token = b.qToken;
+      const waiting = () => alive(b) && b.qToken === token && b.state === 'answer' && !b.locked;
+      A.say([[C.LINES.tapHint, 'narrator']]);
+      setTimeout(() => { if (waiting()) A.say([['syl:' + q.target.py, 'clip'], [C.LINES.tapHint, 'narrator']]); }, 9000);
     }
   }
 
@@ -455,14 +519,18 @@
     const b = B;
     if (!alive(b) || b.state !== 'answer' || b.locked) return;
     const q = b.qs[b.i];
-    b.locked = true;
+    const token = b.qToken;
+    const still = () => alive(b) && b.qToken === token;
+    b.locked = true; b.listening = true;
     const mic = document.getElementById('mic');
-    if (A.canRecognize()) {
-      mic.classList.add('listening');
+    const tip = t => { const el = document.getElementById('listenTip'); if (el) el.textContent = t; };
+    const stopUI = () => { b.listening = false; if (mic) mic.classList.remove('listening'); tip(''); };
+    if (A.canRecognize() && !recognizeBroken) {
+      mic.classList.add('listening'); tip('我在听，大声读出来…');
       const res = await A.recognize(6000);
-      if (mic) mic.classList.remove('listening');
-      if (!alive(b)) return;
-      if (res.ok) {
+      if (!still()) return;
+      stopUI();
+      if (res.texts.length || res.error === 'no-speech') {
         const it = E.ITEMS[q.target.item];
         const chars = it.v.map(v => v[1]);
         const heard = res.texts.join('');
@@ -470,20 +538,32 @@
         b.readTries++;
         if (b.readTries < 2) {
           await A.say([[C.LINES.readAgain, 'narrator'], ['syl:' + q.target.py, 'clip']]);
+          if (!still()) return;
           b.locked = false; return;
         }
         await A.say([[C.LINES.readOk, 'narrator']]);
+        if (!still()) return;
         return next(b);
       }
-      // 识别失败（如没有麦克风权限），退回录音回放
+      // 识别服务用不了（连不上、没权限、超时）：这次打开期间都改用录音回放，不再让孩子空等
+      recognizeBroken = true;
+      b.listening = true;
     }
     if (A.canRecord()) {
-      mic.classList.add('listening');
+      mic.classList.add('listening'); tip('我在听，大声读出来…');
       const ok = await A.recordClip(2500);
-      if (mic) mic.classList.remove('listening');
-      if (!alive(b)) return;
-      if (ok) { await A.playRecording(); await A.say([['syl:' + q.target.py, 'clip']]); }
+      if (!still()) return;
+      stopUI();
+      if (ok) {
+        tip('听听你读的');
+        await A.playRecording();
+        if (!still()) return;
+        tip('');
+        await A.say([['syl:' + q.target.py, 'clip']]);
+        if (!still()) return;
+      }
     }
+    stopUI();
     return readSuccess(false);
   }
   async function readSuccess(verified) {
@@ -577,7 +657,12 @@
     const r = E.report(save);
     const levelRows = C.LEVELS.map(l => {
       const p = E.levelProgress(save, l.id);
-      return `<tr><td>${l.id}</td><td>${esc(l.title)}</td><td>${p.done}/${p.total}</td><td><label><input type="checkbox" class="free" value="${l.id}" ${s.freeLevels.includes(l.id) ? 'checked' : ''}> 练习</label></td></tr>`;
+      // 第 1 关和前一关练满后自动解锁的关卡，勾选框固定勾上；其余由家长决定
+      const auto = l.id === 1 || E.levelCleared(save, l.id - 1);
+      const on = auto || save.unlocked.includes(l.id);
+      return `<tr><td>${l.id}</td><td>${esc(l.title)}</td><td>${p.done}/${p.total}</td>
+        <td><label><input type="checkbox" class="unlock" value="${l.id}" ${on ? 'checked' : ''} ${auto ? 'disabled' : ''}> 解锁</label></td>
+        <td><label><input type="checkbox" class="free" value="${l.id}" ${s.freeLevels.includes(l.id) ? 'checked' : ''}> 练习</label></td></tr>`;
     }).join('');
     const kpRows = r.rows.length ? r.rows.map(x => `<tr><td>${esc(x.k)}</td><td>${x.n}</td><td>${Math.round(x.rate * 100)}%</td><td class="g-${x.grade}">${x.grade}</td></tr>`).join('')
       : '<tr><td colspan="4">还没有足够的作答记录</td></tr>';
@@ -589,8 +674,9 @@
       <div class="row"><label><input type="checkbox" id="sfx" ${s.sfx ? 'checked' : ''}> 音效</label>
         <label><input type="checkbox" id="showText" ${s.showText ? 'checked' : ''}> 显示题目文字</label>
         <label><input type="checkbox" id="rest" ${s.rest ? 'checked' : ''}> 15 分钟休息提醒</label></div>
-      <h3>关卡进度与自由练习范围</h3>
-      <table><tr><th>关</th><th>内容</th><th>已练会</th><th>自由练习</th></tr>${levelRows}</table>
+      <h3>关卡解锁与自由练习范围</h3>
+      <p class="sub">前一关的小人全部救出后，下一关会自动解锁；也可以在这里直接解锁。</p>
+      <table><tr><th>关</th><th>内容</th><th>已练会</th><th>解锁</th><th>自由练习</th></tr>${levelRows}</table>
       <h3>学习报告</h3>
       <table><tr><th>知识点</th><th>作答</th><th>正确率</th><th>程度</th></tr>${kpRows}</table>
       <p><b>最薄弱的拼音：</b>${r.weakItems.length ? r.weakItems.map(w => `${esc(w.id)}（${Math.round(w.rate * 100)}%）`).join('、') : '暂无'}</p>
@@ -607,6 +693,12 @@
     document.getElementById('sfx').onchange = e => { s.sfx = e.target.checked; A.setSfx(s.sfx); persist(); };
     document.getElementById('showText').onchange = e => { s.showText = e.target.checked; persist(); };
     document.getElementById('rest').onchange = e => { s.rest = e.target.checked; persist(); };
+    $app.querySelectorAll('.unlock:not([disabled])').forEach(x => x.onchange = () => {
+      const id = Number(x.value);
+      save.unlocked = save.unlocked.filter(v => v !== id);
+      if (x.checked) save.unlocked.push(id);
+      persist();
+    });
     $app.querySelectorAll('.free').forEach(x => x.onchange = () => {
       s.freeLevels = [...$app.querySelectorAll('.free:checked')].map(y => Number(y.value));
       persist();

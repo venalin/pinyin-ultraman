@@ -125,8 +125,9 @@
     const p = levelProgress(save, levelId);
     return p.done === p.total;
   }
+  // 前一关练满自动解锁；家长也可以在家长中心手动解锁（save.unlocked）
   function levelUnlocked(save, levelId) {
-    return levelId === 1 || levelCleared(save, levelId - 1);
+    return levelId === 1 || (save.unlocked || []).includes(levelId) || levelCleared(save, levelId - 1);
   }
 
   // ---------- 一局的题目 ----------
