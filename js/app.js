@@ -355,7 +355,8 @@
     ov.innerHTML = `<div class="sheet"><div class="mini-hero big">${ART.hero(b.u.look)}</div><p>休息一下眼睛吧！</p><button class="big-btn" id="restOk">好的</button></div>`;
     document.body.appendChild(ov);
     A.say([[C.LINES.rest, 'ultra']]);
-    await new Promise(r => { ov.querySelector('#restOk').onclick = () => { ov.remove(); r(); }; });
+    // 要家长算一道题才能继续，孩子自己点不掉
+    await new Promise(r => { ov.querySelector('#restOk').onclick = () => parentGate('休息好了，继续玩', () => { ov.remove(); r(); }); });
   }
 
   async function onOption(k) {
