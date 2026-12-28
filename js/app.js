@@ -157,7 +157,7 @@
     }
     B = {
       alive: true, mode, levelIds, level: top, ultraKey: top.ultra, u: C.ULTRAMEN[top.ultra], m: C.MONSTERS[top.monster],
-      qs, i: 0, count, uHP: 10, mHP: 10, upgraded: false, energy: 0, streak: 0,
+      qs, i: 0, count, maxHP: count, uHP: count, mHP: count, upgraded: false, energy: 0, streak: 0,
       flags: {}, lastMove: '', locked: true, state: 'intro', readTries: 0, before: snapshotMastery(levelIds)
     };
     renderBattle();
@@ -182,11 +182,19 @@
     levelIds.forEach(id => E.levelById(id).items.forEach(it => { out[it.id] = E.itemRescued(save, it.id); }));
     return out;
   }
-  function hpBar(hp, cls) {
+  // 血条固定画 10 格，总血量跟着题量走：10 题一格 1 点血，20 题一格 2 点血（答对一题扣半格）
+  function hpBar(hp, cls, max) {
+    const total = Math.max(1, max || 10);
+    const unit = total / 10;
     let s = '';
-    for (let k = 0; k < 10; k++) s += `<i class="${k < hp ? 'on' : ''}"></i>`;
-    return `<div class="hp ${cls}">${s}</div>`;
+    for (let k = 0; k < 10; k++) {
+      const left = Math.max(0, Math.min(unit, hp - k * unit));
+      s += `<i style="--p:${Math.round(left / unit * 100)}%"></i>`;
+    }
+    return `<div class="hp ${cls}" data-max="${total}">${s}</div>`;
   }
+  // 70%、50% 血量时触发的台词
+  const hpAt = (b, ratio) => Math.round(b.maxHP * ratio);
   function renderBattle() {
     const b = B;
     const look = b.upgraded ? b.u.strongLook : b.u.look;
@@ -197,10 +205,10 @@
         <div class="top-mid"><div class="qcount">${Math.min(b.i + 1, b.count)} / ${b.count}</div><button class="skip-q hidden" id="skipQ">跳过 🔒</button></div>
         <div class="energy-wrap"><span class="bolt" aria-hidden="true">⚡</span><div class="energy">${[0, 1, 2].map(k => `<i class="${k < b.energy ? 'on' : ''}"></i>`).join('')}</div></div></header>
       <div class="arena">
-        <div class="side hero-side"><div class="tag"><div class="name">${esc(heroName)} <small>${esc(form)}</small></div>${hpBar(b.uHP, 'hero')}</div>
+        <div class="side hero-side"><div class="tag"><div class="name">${esc(heroName)} <small>${esc(form)}</small></div>${hpBar(b.uHP, 'hero', b.maxHP)}</div>
           <div class="fighter hero ${b.flags.u50 ? 'blink' : ''}" id="hero">${ART.hero(look, { glow: b.upgraded })}</div></div>
         <div class="vs-mid">VS</div>
-        <div class="side mon-side"><div class="tag"><div class="name">${esc(b.m.name)}</div>${hpBar(b.mHP, 'mon')}</div>
+        <div class="side mon-side"><div class="tag"><div class="name">${esc(b.m.name)}</div>${hpBar(b.mHP, 'mon', b.maxHP)}</div>
           <div class="fighter monster ${b.upgraded ? 'rage' : ''}" id="mon">${ART.monster(b.m, { rage: b.upgraded, cracked: b.flags.m70 && !b.flags.m50 })}${b.flags.m50 ? '' : '<div class="shield"></div>'}</div></div>
         <div class="move-flash" id="flash"></div>
         <div class="team-pop" id="teamPop"></div>
@@ -216,8 +224,8 @@
   function setSkip(on) { const s = document.getElementById('skip'); if (s) s.classList.toggle('hidden', !on); }
   function refreshBars() {
     const b = B;
-    const mon = $app.querySelector('.hp.mon'); if (mon) mon.outerHTML = hpBar(b.mHP, 'mon');
-    const hero = $app.querySelector('.hp.hero'); if (hero) hero.outerHTML = hpBar(b.uHP, 'hero');
+    const mon = $app.querySelector('.hp.mon'); if (mon) mon.outerHTML = hpBar(b.mHP, 'mon', b.maxHP);
+    const hero = $app.querySelector('.hp.hero'); if (hero) hero.outerHTML = hpBar(b.uHP, 'hero', b.maxHP);
     const en = $app.querySelector('.energy'); if (en) en.innerHTML = [0, 1, 2].map(k => `<i class="${k < b.energy ? 'on' : ''}"></i>`).join('');
     const qc = $app.querySelector('.qcount'); if (qc) qc.textContent = `${Math.min(b.i + 1, b.count)} / ${b.count}`;
   }
@@ -470,8 +478,8 @@
     refreshBars();
     const after = [];
     if (!ko) after.push([pick(C.LINES.monsterHit), 'monster']);
-    if (b.mHP <= 7 && !b.flags.m70) { b.flags.m70 = true; after.push([C.LINES.monster70, 'monster']); }
-    if (b.mHP <= 5 && !b.flags.m50) { b.flags.m50 = true; after.push([C.LINES.monster50, 'monster']); }
+    if (b.mHP <= hpAt(b, 0.7) && !b.flags.m70) { b.flags.m70 = true; after.push([C.LINES.monster70, 'monster']); }
+    if (b.mHP <= hpAt(b, 0.5) && !b.flags.m50) { b.flags.m50 = true; after.push([C.LINES.monster50, 'monster']); }
     if (b.flags.m70 || b.flags.m50) refreshMonster(b);
     await A.say(after);
     if (!alive(b)) return;
@@ -498,8 +506,8 @@
     anim('hero', 'hurt', 600);
     refreshBars();
     const lines = [];
-    if (b.uHP <= 7 && !b.flags.u70) { b.flags.u70 = true; lines.push([C.LINES.ultra70, 'ultra']); }
-    if (b.uHP <= 5 && !b.flags.u50) {
+    if (b.uHP <= hpAt(b, 0.7) && !b.flags.u70) { b.flags.u70 = true; lines.push([C.LINES.ultra70, 'ultra']); }
+    if (b.uHP <= hpAt(b, 0.5) && !b.flags.u50) {
       b.flags.u50 = true; lines.push([C.LINES.ultra50, 'ultra']);
       const h = document.getElementById('hero'); if (h) h.classList.add('blink');
     }
