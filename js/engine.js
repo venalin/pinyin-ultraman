@@ -190,6 +190,22 @@
     return qs;
   }
 
+  // 一局答完到 start 题后（前面的题已答），把后面排好的题里属于已救出小人的去掉，
+  // 换成其他还没救出的小人的题，总题数仍保持 count；所有小人都救出了没题可出时，count 缩到实际题数，提前结算。
+  function refillRound(qs, start, count, levelIds, save, rnd) {
+    const out = qs.slice(0, start);
+    const rest = qs.slice(start).filter(q => !itemRescued(save, q.target.item));
+    out.push(...rest);
+    if (rest.length !== qs.length - start) {
+      const missing = count - out.length;
+      if (missing > 0) {
+        const extra = planRound(levelIds, missing, save, rnd);
+        if (extra.length) out.push(...extra);
+      }
+    }
+    return { qs: out, count: Math.min(count, out.length) };
+  }
+
   // 拆分读法：依次播放的拼音读音片段，如 bà → b、a、bà。整体认读、第 1–2 关和缺读音素材的韵母只读整个音节。
   function spellKeys(target) {
     const it = ITEMS[target.item];
@@ -217,7 +233,7 @@
   }
 
   root.PY_ENGINE = {
-    ITEMS, toneOf, stripTone, split, poolFor, makeOptions, planRound,
+    ITEMS, toneOf, stripTone, split, poolFor, makeOptions, planRound, refillRound,
     record, needOf, isMastered, itemMastered, itemRescued, stampRescued, levelProgress, levelCleared, levelUnlocked, spellKeys, report, levelById
   };
 })(typeof window !== 'undefined' ? window : globalThis);

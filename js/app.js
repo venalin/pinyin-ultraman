@@ -509,11 +509,10 @@
   async function next(b) {
     if (!alive(b)) return;
     b.i++;
-    // 这一轮里刚救出的小人，后面已经排好的题不再出：从计划里去掉，总题数相应减少
-    while (b.i < b.qs.length && E.itemRescued(save, b.qs[b.i].target.item)) {
-      b.qs.splice(b.i, 1);
-      b.count--;
-    }
+    // 这一轮里刚救出的小人，后面排好的题换成其他还没救出的小人的题，题量保持家长选的 10 或 20 题
+    const refilled = E.refillRound(b.qs, b.i, b.count, b.levelIds, save);
+    b.qs = refilled.qs;
+    b.count = refilled.count;
     if (b.i < b.count && b.i >= b.count / 2 && !b.upgraded) {
       b.upgraded = true;
       await A.say([[C.LINES.monsterRage, 'monster']]);
