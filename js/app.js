@@ -8,7 +8,7 @@
   function defaultSave() {
     return {
       v: 1, mastery: {}, kp: {}, confuse: {}, team: [], dex: {}, stars: 0, unlocked: [], seen: { opening: false, levels: {}, chapters: {} },
-      settings: { count: 20, sfx: true, showText: false, rest: true, freeLevels: [1] }
+      settings: { count: 20, sfx: true, showText: false, rest: true, freeLevels: [1], need: {} }
     };
   }
   function loadSave() {
@@ -38,6 +38,13 @@
 
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+  function toast(msg) {
+    const old = document.querySelector('.toast'); if (old) old.remove();
+    const el = document.createElement('div');
+    el.className = 'toast'; el.textContent = msg;
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 3000);
+  }
   const chapterLevels = ch => C.LEVELS.filter(l => l.ch === ch);
   const chapterCleared = ch => chapterLevels(ch).every(l => E.levelCleared(save, l.id));
 
@@ -113,9 +120,9 @@
       <div class="vs"><div class="vs-hero">${ART.hero(u.look)}<div>${esc(u.name)}</div></div><div class="vs-x">VS</div>
         <div class="vs-mon">${ART.monster(m)}<div>${esc(m.name)}</div></div></div>
       <p class="story">${esc(m.story)}</p>
-      <div class="prog-line">已练会 ${p.done}/${p.total} 个拼音</div>
+      <div class="prog-line">${p.done === p.total ? '🎉 本关的拼音小人已经全部救出啦' : `已练会 ${p.done}/${p.total} 个拼音`}</div>
       <div class="kids">${l.items.map(it => ART.kid(esc(it.id), E.itemRescued(save, it.id))).join('')}</div>
-      <button class="big-btn" id="fight">⚔ 开始战斗</button></div>`;
+      <button class="big-btn" id="fight" ${p.done === p.total ? 'disabled' : ''}>${p.done === p.total ? '本关已全部救出' : '⚔ 开始战斗'}</button></div>`;
     document.getElementById('back').onclick = showHome;
     document.getElementById('fight').onclick = () => startBattle([id], 'level');
     A.say([[m.story, 'narrator']]);
@@ -143,9 +150,14 @@
     A.stopAll();
     const top = E.levelById(Math.max(...levelIds));
     const count = save.settings.count === 10 ? 10 : 20;
+    const qs = E.planRound(levelIds, count, save);
+    if (!qs.length) {
+      toast(mode === 'free' ? '选中的关卡里，拼音小人都已经救出来啦！可以在家长中心换几关练习。' : '这一关的拼音小人都已经救出来啦！去下一关看看吧。');
+      return;
+    }
     B = {
       alive: true, mode, levelIds, level: top, ultraKey: top.ultra, u: C.ULTRAMEN[top.ultra], m: C.MONSTERS[top.monster],
-      qs: E.planRound(levelIds, count, save), i: 0, count, uHP: 10, mHP: 10, upgraded: false, energy: 0, streak: 0,
+      qs, i: 0, count, uHP: 10, mHP: 10, upgraded: false, energy: 0, streak: 0,
       flags: {}, lastMove: '', locked: true, state: 'intro', readTries: 0, before: snapshotMastery(levelIds)
     };
     renderBattle();
@@ -496,9 +508,13 @@
 
   async function next(b) {
     if (!alive(b)) return;
-    const half = b.count / 2;
     b.i++;
-    if (b.i === half && !b.upgraded) {
+    // 这一轮里刚救出的小人，后面已经排好的题不再出：从计划里去掉，总题数相应减少
+    while (b.i < b.qs.length && E.itemRescued(save, b.qs[b.i].target.item)) {
+      b.qs.splice(b.i, 1);
+      b.count--;
+    }
+    if (b.i < b.count && b.i >= b.count / 2 && !b.upgraded) {
       b.upgraded = true;
       await A.say([[C.LINES.monsterRage, 'monster']]);
       if (!alive(b)) return;
@@ -605,6 +621,7 @@
     joined.forEach(t => lines.push([C.LINES.joined.replace('{name}', t.name), 'narrator']));
     const l = b.level;
     const p = E.levelProgress(save, l.id);
+    const anyLeft = b.levelIds.some(id => E.levelById(id).items.some(it => !E.itemRescued(save, it.id)));
     $app.innerHTML = `<div class="screen result ${win ? 'win' : 'lose'}">
       <div class="res-art">${win ? ART.hero(b.u.strongLook || b.u.look, { glow: true }) : ART.hero(b.u.look)}</div>
       <h2>${win ? '胜利！' : '再练一练'}</h2>
@@ -612,9 +629,9 @@
       ${b.mode === 'level' ? `<p class="prog-line">第 ${l.id} 关：已练会 ${p.done}/${p.total}</p>` : ''}
       ${newlyCleared.length ? `<p class="big-news">🎉 第 ${newlyCleared.join('、')} 关完成！</p>` : ''}
       ${joined.map(t => `<div class="join"><div class="mini-hero">${ART.hero(t.look)}</div>${esc(t.name)} 加入光之队伍！</div>`).join('')}
-      <div class="res-btns"><button class="big-btn" id="again">${win ? '再来一局' : '重打'}</button>
+      <div class="res-btns">${anyLeft ? `<button class="big-btn" id="again">${win ? '再来一局' : '重打'}</button>` : ''}
       <button class="big-btn ghost" id="home">回地图</button></div></div>`;
-    document.getElementById('again').onclick = () => startBattle(b.levelIds, b.mode);
+    if (anyLeft) document.getElementById('again').onclick = () => startBattle(b.levelIds, b.mode);
     document.getElementById('home').onclick = showHome;
     A.say(lines);
   }
@@ -661,7 +678,9 @@
       // 第 1 关和前一关练满后自动解锁的关卡，勾选框固定勾上；其余由家长决定
       const auto = l.id === 1 || E.levelCleared(save, l.id - 1);
       const on = auto || save.unlocked.includes(l.id);
+      const need = E.needOf(save, l.id);
       return `<tr><td>${l.id}</td><td>${esc(l.title)}</td><td>${p.done}/${p.total}</td>
+        <td><select class="need-sel" data-id="${l.id}" aria-label="第 ${l.id} 关答对几次救出">${[1, 2, 3, 4, 5].map(n => `<option value="${n}" ${n === need ? 'selected' : ''}>${n} 次</option>`).join('')}</select></td>
         <td><label><input type="checkbox" class="unlock" value="${l.id}" ${on ? 'checked' : ''} ${auto ? 'disabled' : ''}> 解锁</label></td>
         <td><label><input type="checkbox" class="free" value="${l.id}" ${s.freeLevels.includes(l.id) ? 'checked' : ''}> 练习</label></td></tr>`;
     }).join('');
@@ -677,7 +696,8 @@
         <label><input type="checkbox" id="rest" ${s.rest ? 'checked' : ''}> 15 分钟休息提醒</label></div>
       <h3>关卡解锁与自由练习范围</h3>
       <p class="sub">前一关的小人全部救出后，下一关会自动解锁；也可以在这里直接解锁。</p>
-      <table><tr><th>关</th><th>内容</th><th>已练会</th><th>解锁</th><th>自由练习</th></tr>${levelRows}</table>
+      <table><tr><th>关</th><th>内容</th><th>已练会</th><th>答对几次<br>算救出</th><th>解锁</th><th>自由练习</th></tr>${levelRows}</table>
+      <p class="sub">每个拼音答对到设定的次数就算救出；已经救出的小人不再出现在题目里，调高次数只对还没救出的小人生效。</p>
       <h3>学习报告</h3>
       <table><tr><th>知识点</th><th>作答</th><th>正确率</th><th>程度</th></tr>${kpRows}</table>
       <p><b>最薄弱的拼音：</b>${r.weakItems.length ? r.weakItems.map(w => `${esc(w.id)}（${Math.round(w.rate * 100)}%）`).join('、') : '暂无'}</p>
@@ -694,6 +714,17 @@
     document.getElementById('sfx').onchange = e => { s.sfx = e.target.checked; A.setSfx(s.sfx); persist(); };
     document.getElementById('showText').onchange = e => { s.showText = e.target.checked; persist(); };
     document.getElementById('rest').onchange = e => { s.rest = e.target.checked; persist(); };
+    $app.querySelectorAll('.need-sel').forEach(x => x.onchange = () => {
+      const id = Number(x.dataset.id);
+      E.stampRescued(save);          // 按原来的次数，已经达标的固定为救出
+      s.need = s.need || {};
+      s.need[id] = Number(x.value);
+      E.stampRescued(save);          // 按新次数，刚达标的也固定为救出
+      persist();
+      const y = window.scrollY;
+      showParent();
+      requestAnimationFrame(() => window.scrollTo(0, y));
+    });
     $app.querySelectorAll('.unlock:not([disabled])').forEach(x => x.onchange = () => {
       const id = Number(x.value);
       save.unlocked = save.unlocked.filter(v => v !== id);
@@ -718,6 +749,8 @@
         if (!data || data.v !== 1 || !data.mastery) throw new Error('格式不对');
         if (!confirm('导入后会替换当前进度，确定吗？')) return;
         save = Object.assign(defaultSave(), data);
+        save.settings = Object.assign(defaultSave().settings, data.settings || {});
+        save.unlocked = save.unlocked || [];
         persist(); A.setSfx(save.settings.sfx); showParent();
         alert('导入成功');
       } catch (err) { alert('导入失败：这不是拼音奥特曼的备份文件'); }

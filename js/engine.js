@@ -86,12 +86,18 @@
   }
 
   // ---------- 掌握度 ----------
-  function isMastered(s) {
-    if (!s) return false;
-    return s.c >= 3 && s.last.slice(-3).filter(Boolean).length >= 2;
+  // 每个拼音答对几次算救出，家长可以按关卡设置（save.settings.need[关卡]），默认 3 次
+  const DEFAULT_NEED = 3;
+  function needOf(save, levelId) {
+    const n = Number(save && save.settings && save.settings.need && save.settings.need[levelId]);
+    return n >= 1 ? Math.min(9, Math.floor(n)) : DEFAULT_NEED;
+  }
+  function isMastered(s, need) {
+    return !!s && s.c >= (need || DEFAULT_NEED);
   }
   function itemMastered(save, itemId) {
-    return isMastered(save.mastery && save.mastery[itemId]);
+    const it = ITEMS[itemId];
+    return isMastered(save.mastery && save.mastery[itemId], it ? needOf(save, it.level) : DEFAULT_NEED);
   }
   function record(save, target, ok, chosenPy) {
     save.mastery = save.mastery || {};
@@ -99,7 +105,7 @@
     s.n++; if (ok) s.c++;
     s.last.push(!!ok); if (s.last.length > 6) s.last.shift();
     // 小人救出后就一直算救出，之后答错只影响出题，不会再关回笼子
-    if (isMastered(s)) { save.rescued = save.rescued || {}; save.rescued[target.item] = true; }
+    if (isMastered(s, needOf(save, ITEMS[target.item].level))) { save.rescued = save.rescued || {}; save.rescued[target.item] = true; }
     const p = ITEMS[target.item].parts;
     const kps = [];
     if (p.ini) kps.push('声母 ' + p.ini);
@@ -117,6 +123,12 @@
   function itemRescued(save, itemId) {
     return !!(save.rescued && save.rescued[itemId]) || itemMastered(save, itemId);
   }
+  // 把当前已经达标的拼音固定记为「已救出」，之后家长把次数调高也不会再关回笼子
+  function stampRescued(save) {
+    Object.keys(ITEMS).forEach(id => {
+      if (itemRescued(save, id)) { save.rescued = save.rescued || {}; save.rescued[id] = true; }
+    });
+  }
   function levelProgress(save, levelId) {
     const lv = levelById(levelId);
     return { done: lv.items.filter(it => itemRescued(save, it.id)).length, total: lv.items.length };
@@ -131,18 +143,21 @@
   }
 
   // ---------- 一局的题目 ----------
-  // 约 65% 出「本关没练会的 + 正确率低的」，其余复习已练会的；同一个拼音至少隔 2 题再出。
+  // 只给还没救出的拼音小人出题；约 65% 出「本关没练会的 + 正确率低的」，其余复习正确率低的；同一个拼音至少隔 2 题再出。
+  // 全部救出时返回空数组，由界面提示去下一关。
   function planRound(levelIds, count, save, rnd) {
     rnd = rnd || Math.random;
     const maxLevel = Math.max(...levelIds);
-    const items = [];
-    levelIds.forEach(id => levelById(id).items.forEach(it => items.push({ it, review: false })));
+    const all = [];
+    levelIds.forEach(id => levelById(id).items.forEach(it => all.push({ it, review: false })));
     if (levelIds.length === 1 && levelById(levelIds[0]).reviewEarlier) {
-      range(3, levelIds[0] - 1).forEach(id => levelById(id).items.forEach(it => items.push({ it, review: true })));
+      range(3, levelIds[0] - 1).forEach(id => levelById(id).items.forEach(it => all.push({ it, review: true })));
     }
+    const items = all.filter(x => !itemRescued(save, x.it.id));
+    if (!items.length) return [];
     const needsWork = ({ it }) => {
       const s = save.mastery && save.mastery[it.id];
-      return !isMastered(s) || (s.n && s.c / s.n < 0.7);
+      return !isMastered(s, needOf(save, it.level)) || (s.n && s.c / s.n < 0.7);
     };
     const focus = items.filter(x => !x.review && needsWork(x));
     const rest = items.filter(x => !focus.includes(x));
@@ -182,8 +197,10 @@
     if (it.whole || it.level < 3) return whole;
     const p = it.parts;
     if (!C.PHON.initials[p.ini] || !C.PHON.finals[p.fin]) return whole;
-    if (p.med) return C.PHON.finals[p.med] ? ['ini:' + p.ini, 'fin:' + p.med, 'fin:' + p.fin, whole[0]] : whole;
-    return ['ini:' + p.ini, 'fin:' + p.fin, whole[0]];
+    // 韵母带上这个音节的声调（bì 读作 波、yì、bì），介母读本音
+    const fin = 'fin:' + p.fin + ':' + (toneOf(target.py) || 1);
+    if (p.med) return C.PHON.finals[p.med] ? ['ini:' + p.ini, 'fin:' + p.med, fin, whole[0]] : whole;
+    return ['ini:' + p.ini, fin, whole[0]];
   }
 
   function report(save) {
@@ -201,6 +218,6 @@
 
   root.PY_ENGINE = {
     ITEMS, toneOf, stripTone, split, poolFor, makeOptions, planRound,
-    record, isMastered, itemMastered, itemRescued, levelProgress, levelCleared, levelUnlocked, spellKeys, report, levelById
+    record, needOf, isMastered, itemMastered, itemRescued, stampRescued, levelProgress, levelCleared, levelUnlocked, spellKeys, report, levelById
   };
 })(typeof window !== 'undefined' ? window : globalThis);

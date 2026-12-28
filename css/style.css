@@ -27,6 +27,7 @@ button { font: inherit; color: inherit; border: none; background: none; cursor: 
   background: linear-gradient(180deg, #ff6b5b, var(--red)); box-shadow: 0 6px 0 #8f1f1f; letter-spacing: 2px; }
 .big-btn:active { transform: translateY(4px); box-shadow: 0 2px 0 #8f1f1f; }
 .big-btn.ghost { background: rgba(255,255,255,.14); box-shadow: 0 6px 0 rgba(0,0,0,.25); }
+.big-btn:disabled { opacity: .55; filter: grayscale(.4); }
 .pulse { animation: pulse 1.6s ease-in-out infinite; }
 @keyframes pulse { 50% { transform: scale(1.05); } }
 
@@ -183,11 +184,13 @@ button { font: inherit; color: inherit; border: none; background: none; cursor: 
 .pbody table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .pbody th, .pbody td { border: 1px solid #d4dfeb; padding: 6px; text-align: left; }
 .pbody th { background: var(--soft); }
+.pbody select { font-size: 14px; padding: 3px 2px; border-radius: 8px; border: 1px solid #c5d0de; background: #fff; color: var(--ink); }
 .g-熟练 { color: var(--green); font-weight: 800; } .g-一般 { color: #b7791f; font-weight: 800; } .g-薄弱 { color: var(--red); font-weight: 800; }
 .small-btn { display: inline-block; padding: 10px 14px; border-radius: 12px; background: var(--soft); color: var(--ink); font-weight: 700; cursor: pointer; }
 .small-btn.danger { background: #fde2e2; color: #a32020; }
 
 .overlay { position: fixed; inset: 0; background: #000a; display: flex; align-items: center; justify-content: center; z-index: 10; }
+.toast { position: fixed; left: 50%; bottom: 16%; transform: translateX(-50%); max-width: 84%; text-align: center; padding: 12px 18px; border-radius: 16px; background: #fff; color: var(--ink); font-weight: 800; font-size: 17px; box-shadow: 0 6px 20px #0008; z-index: 30; }
 .sheet { background: var(--bg2); border-radius: 24px; padding: 20px; width: 84%; max-width: 380px; text-align: center; font-size: 22px; font-weight: 800; }
 
 .voice-tip { position: fixed; left: 12px; right: 12px; top: calc(var(--safe-top) + 64px); z-index: 20; background: #fff3c4; color: #3a2a10;

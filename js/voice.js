@@ -14,7 +14,11 @@
     CLIPS['syl:' + py] = { char, tone: toneOf(py) || 1 };
   })));
   Object.entries(C.PHON.initials).forEach(([k, [char, , tone]]) => { CLIPS['ini:' + k] = { char, tone: tone || 1 }; });
-  Object.entries(C.PHON.finals).forEach(([k, [char, , tone]]) => { CLIPS['fin:' + k] = { char, tone: tone || 1 }; });
+  Object.entries(C.PHON.finals).forEach(([k, [char, , tone]]) => {
+    CLIPS['fin:' + k] = { char, tone: tone || 1 };
+    // 拼读时韵母要带音节本身的声调（bì = 波、yì、bì），每个韵母四个声调各生成一段
+    for (let t = 1; t <= 4; t++) CLIPS['fin:' + k + ':' + t] = { char, tone: t };
+  });
 
   const PY_TOKEN = new RegExp(`[a-zü${MARKS}]+`, 'g');
   function clipForToken(tok) {
